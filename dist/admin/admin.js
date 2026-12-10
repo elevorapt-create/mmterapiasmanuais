@@ -631,10 +631,12 @@ $('#edit-client').addEventListener('click', () => {
 appointmentForm.addEventListener('submit', event => {
   event.preventDefault();
   const service = field(appointmentForm, 'service_id').value;
+  const status = field(appointmentForm, 'status').value;
   changeAppointment('', 'POST', {
     appointment_at: field(appointmentForm, 'appointment_at').value,
     service_id: service ? Number(service) : null,
-  }, 'Agendamento guardado.');
+    status,
+  }, status === 'completed' ? 'Sessão realizada registada.' : 'Agendamento guardado.');
 });
 $('#delete-lead').addEventListener('click', () => {
   const { id, name, version } = editingLead;

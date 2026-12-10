@@ -276,20 +276,21 @@ async function clientAppointments(db, id) {
 }
 
 async function addClientAppointment(db, id, data) {
-  const date = dateField(data, 'appointment_at', 'data do agendamento', true);
+  const date = dateField(data, 'appointment_at', 'data da sessão', true);
   if (!date) throw new RequestError(400, 'Indique a data e a hora da sessão.');
+  const status = choice({ status: data.status ?? 'scheduled' }, 'status', ['scheduled', 'completed'], 'estado');
   const service = integer(data.service_id, 1, Number.MAX_SAFE_INTEGER, 'serviço');
   const row = await db.prepare(
     "INSERT INTO client_appointments (lead_id, appointment_at, status, service_name, service_price_cents)" +
-    " SELECT leads.id, ?, 'scheduled'," +
+    ' SELECT leads.id, ?, ?,' +
     ' CASE WHEN services.id IS NULL THEN leads.service_name ELSE services.name END,' +
     ' CASE WHEN services.id IS NULL THEN leads.service_price_cents ELSE services.price_cents END' +
     ' FROM leads LEFT JOIN services ON services.id = ? WHERE leads.id = ? AND ' + isClient +
     ' AND (? IS NULL OR services.active = 1)' +
     " AND NOT EXISTS (SELECT 1 FROM client_appointments WHERE lead_id = leads.id AND appointment_at = ? AND status <> 'cancelled')" +
     ' RETURNING id',
-  ).bind(date, service, id, service, date).first();
-  if (!row) throw new RequestError(409, 'Verifique se já existe um agendamento nesse horário e se o serviço continua disponível.');
+  ).bind(date, status, service, id, service, date).first();
+  if (!row) throw new RequestError(409, 'Verifique se já existe uma sessão nesse horário e se o serviço continua disponível.');
   return json(row, 201);
 }
 

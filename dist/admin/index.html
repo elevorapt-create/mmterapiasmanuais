@@ -213,12 +213,18 @@
         <p id="client-contact" class="card-detail" hidden></p>
         <p id="client-first-contact" class="card-detail"></p>
         <form id="appointment-form">
-          <h3>Registar agendamento</h3>
+          <h3>Registar sessão</h3>
           <div class="form-grid">
             <label>Data e hora (Lisboa) <input name="appointment_at" type="datetime-local" required></label>
             <label>Serviço <select name="service_id"></select></label>
+            <label>Estado da sessão
+              <select name="status" required>
+                <option value="scheduled">Agendada</option>
+                <option value="completed">Realizada</option>
+              </select>
+            </label>
           </div>
-          <button type="submit" class="primary">Guardar agendamento</button>
+          <button type="submit" class="primary">Guardar sessão</button>
         </form>
         <p id="client-appointment-status" class="card-detail" role="status" hidden></p>
         <p id="client-appointment-error" class="error" role="alert" hidden></p>
