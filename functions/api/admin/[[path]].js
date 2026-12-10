@@ -264,12 +264,57 @@ async function listClients(db, query) {
   return json({ clients: clients.results, total: count.results[0].total, page_size: pageSize });
 }
 
+function sessionHistoryCtes(where) {
+  return `
+      WITH matching_leads AS (
+        SELECT id, stage, service_name, service_price_cents, appointment_at,
+          EXISTS (SELECT 1 FROM lead_history WHERE lead_id = leads.id AND stage = 'completed') AS was_completed
+        FROM leads${where}
+      ),
+      completed_sessions AS (
+        SELECT appointment.lead_id, appointment.appointment_at, appointment.service_price_cents,
+          row_number() OVER (PARTITION BY appointment.lead_id ORDER BY appointment.appointment_at, appointment.id) AS position
+        FROM matching_leads
+        JOIN client_appointments AS appointment ON appointment.lead_id = matching_leads.id
+        WHERE appointment.status = 'completed'
+      ),
+      pipeline_first_sessions AS (
+        SELECT id AS lead_id, service_name, service_price_cents,
+          CASE WHEN stage = 'follow_up' AND NOT was_completed THEN appointment_at ELSE '' END AS appointment_at
+        FROM matching_leads
+        WHERE (stage = 'follow_up' AND NOT was_completed)
+          OR ((stage = 'completed' OR was_completed)
+            AND NOT EXISTS (SELECT 1 FROM completed_sessions WHERE lead_id = matching_leads.id))
+      )
+  `;
+}
+
 async function clientAppointments(db, id) {
   const [clients, appointments] = await db.batch([
     db.prepare('SELECT id, name, phone, email, first_contact_at, service_name FROM leads WHERE id = ? AND ' + isClient)
       .bind(id),
-    db.prepare('SELECT id, appointment_at, status, service_name, service_price_cents, linked_to_lead ' +
-      'FROM client_appointments WHERE lead_id = ? ORDER BY appointment_at DESC, id DESC').bind(id),
+    db.prepare(`${sessionHistoryCtes(' WHERE leads.id = ?')},
+      replaced_booking AS (
+        SELECT booking.id
+        FROM pipeline_first_sessions AS first
+        JOIN client_appointments AS booking ON booking.lead_id = first.lead_id
+          AND booking.appointment_at = first.appointment_at
+          AND booking.service_name IS first.service_name
+          AND booking.service_price_cents IS first.service_price_cents
+        WHERE booking.status = 'cancelled'
+        ORDER BY booking.id DESC LIMIT 1
+      )
+      SELECT id, appointment_at, status, service_name, service_price_cents, linked_to_lead
+      FROM client_appointments
+      WHERE lead_id = ? AND id IS NOT (SELECT id FROM replaced_booking)
+      UNION ALL
+      SELECT NULL, appointment_at, 'completed', service_name, service_price_cents, 1
+      FROM pipeline_first_sessions
+      UNION ALL
+      SELECT NULL, appointment_at, 'scheduled', service_name, service_price_cents, 1
+      FROM matching_leads WHERE stage = 'scheduled' AND appointment_at = ''
+      ORDER BY appointment_at DESC, id DESC
+    `).bind(id, id),
   ]);
   if (!clients.results.length) throw new RequestError(404, 'Cliente não encontrado.');
   return json({ client: clients.results[0], appointments: appointments.results });
@@ -318,19 +363,7 @@ async function listLeads(db, query) {
     ).bind(...boardParameters, pageSize, (page - 1) * pageSize),
     db.prepare('SELECT stage, count(*) AS total, sum(service_price_cents) AS cents FROM leads' +
       boardWhere + ' GROUP BY stage').bind(...boardParameters),
-    db.prepare(`
-      WITH matching_leads AS (
-        SELECT id, stage, service_price_cents, appointment_at,
-          EXISTS (SELECT 1 FROM lead_history WHERE lead_id = leads.id AND stage = 'completed') AS was_completed
-        FROM leads${where}
-      ),
-      completed_sessions AS (
-        SELECT appointment.lead_id, appointment.appointment_at, appointment.service_price_cents,
-          row_number() OVER (PARTITION BY appointment.lead_id ORDER BY appointment.appointment_at, appointment.id) AS position
-        FROM matching_leads
-        JOIN client_appointments AS appointment ON appointment.lead_id = matching_leads.id
-        WHERE appointment.status = 'completed'
-      ),
+    db.prepare(`${sessionHistoryCtes(where)},
       classified_sessions AS (
         SELECT session.appointment_at, session.service_price_cents, lead.service_price_cents AS lead_value,
           session.position = 1 AND NOT (lead.stage = 'follow_up' AND NOT lead.was_completed) AS is_first
@@ -341,12 +374,8 @@ async function listLeads(db, query) {
           coalesce(service_price_cents, CASE WHEN is_first THEN lead_value END, 0) AS cents
         FROM classified_sessions
         UNION ALL
-        SELECT CASE WHEN stage = 'follow_up' AND NOT was_completed THEN appointment_at ELSE '' END,
-          1, coalesce(service_price_cents, 0)
-        FROM matching_leads
-        WHERE (stage = 'follow_up' AND NOT was_completed)
-          OR ((stage = 'completed' OR was_completed)
-            AND NOT EXISTS (SELECT 1 FROM completed_sessions WHERE lead_id = matching_leads.id))
+        SELECT appointment_at, 1, coalesce(service_price_cents, 0)
+        FROM pipeline_first_sessions
       )
       SELECT coalesce(sum(CASE WHEN is_first THEN cents ELSE 0 END), 0) AS first_cents,
         coalesce(sum(CASE WHEN NOT is_first THEN cents ELSE 0 END), 0) AS repeat_cents,

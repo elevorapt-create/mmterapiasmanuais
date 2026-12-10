@@ -25,6 +25,8 @@ A área **Clientes** reúne os contactos que já passaram por agendamento ou ses
 
 Registe a data e hora do primeiro contacto na edição do lead. Na ficha de cliente, use **Registar sessão** para acrescentar sessões e escolha **Agendada** ou **Realizada** ao guardar. Também pode marcar agendamentos do histórico como realizados ou cancelados na própria ficha. Os agendamentos ligados ao cartão são geridos pelo pipeline.
 
+O histórico da ficha inclui as sessões registadas na ficha e no Pipeline. As primeiras sessões já contabilizadas pelo Pipeline também aparecem no histórico. Se uma sessão do Pipeline ainda não tiver data, aparece como **Sem data registada**.
+
 No Pipeline e em Clientes pode combinar a origem com datas de primeiro contacto e de agendamento. Os limites dos intervalos são inclusivos e podem ser usados separadamente, em hora de Lisboa. O Pipeline filtra pela data atual do cartão. A lista de Clientes filtra pelos agendamentos marcados ou realizados do histórico.
 
 Abra os painéis **Filtros** e **Totais** quando precisar deles. No Pipeline, pode selecionar várias etapas, qualificações, serviços e origens; em Clientes, pode selecionar várias origens. O resultado pode corresponder a qualquer opção de cada grupo e deve respeitar todos os grupos selecionados.

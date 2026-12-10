@@ -263,10 +263,12 @@ async function moveLead(lead, stage) {
 
 function renderAppointmentHistory(appointments) {
   $('#no-appointments').hidden = Boolean(appointments.length);
+  setMessage($('#appointment-count'), appointments.length ? String(appointments.length) : '');
   $('#appointment-list').replaceChildren(...appointments.map(appointment => {
     const item = element('li', 'appointment-entry');
     const status = appointmentStatuses[appointment.status];
-    item.append(element('strong', '', formatAppointment(appointment.appointment_at) + ' · ' + status));
+    const date = appointment.appointment_at ? formatAppointment(appointment.appointment_at) : 'Sem data registada';
+    item.append(element('strong', '', date + ' · ' + status));
     const price = appointment.service_price_cents == null ? '' : currency.format(appointment.service_price_cents / 100);
     const details = [appointment.service_name, price, appointment.linked_to_lead ? 'Gerido pelo pipeline' : ''].filter(Boolean);
     if (details.length) item.append(element('span', 'card-detail', details.join(' · ')));
