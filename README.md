@@ -29,6 +29,8 @@ No Pipeline e em Clientes pode combinar a origem com datas de primeiro contacto 
 
 Abra os painéis **Filtros** e **Totais** quando precisar deles. No Pipeline, pode selecionar várias etapas, qualificações, serviços e origens; em Clientes, pode selecionar várias origens. O resultado pode corresponder a qualquer opção de cada grupo e deve respeitar todos os grupos selecionados.
 
+Os totais mostram o valor das primeiras sessões realizadas, das sessões seguintes realizadas e a soma das duas categorias. A primeira sessão conta quando o lead está em **Em seguimento**. Os agendamentos do histórico contam pelo preço registado na sessão quando marcados como realizados. Os totais abrangem todos os leads que correspondem aos filtros do Pipeline.
+
 ### Executar localmente
 
 Use Node.js 22 ou superior. Crie na raiz um ficheiro privado `.dev.vars` com `CRM_ADMIN_PASSWORD` (escolha uma palavra-passe para desenvolvimento) e `CRM_SESSION_SECRET` (gere um valor aleatório com `openssl rand -hex 32`). A palavra-passe é o acesso a uma conta de administração. A sessão expira ao fim de oito horas.

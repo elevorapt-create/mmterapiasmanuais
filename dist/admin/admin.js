@@ -390,13 +390,15 @@ function renderLeads(result, stageFilters) {
     ['Leads', count],
     ['Em conversa ou seguimento', (totals.conversation ?? 0) + (totals.follow_up ?? 0)],
     ['Agendamentos feitos', totals.scheduled ?? 0],
-    ['Sessões realizadas', totals.completed ?? 0],
+    ['Sessões realizadas', result.realized.total_count],
   ];
   renderMetrics($('#summary'), metrics);
   const values = Object.fromEntries((result.values ?? []).map(row => [row.stage, row.cents]));
   renderMetrics($('#value-summary'), [
     ['Valor total de agendamentos feitos', currency.format((values.scheduled ?? 0) / 100)],
-    ['Valor total de sessões realizadas', currency.format((values.completed ?? 0) / 100)],
+    ['Valor das primeiras sessões realizadas', currency.format(result.realized.first_cents / 100)],
+    ['Valor das sessões seguintes realizadas', currency.format(result.realized.repeat_cents / 100)],
+    ['Valor total de todas as sessões realizadas', currency.format(result.realized.total_cents / 100)],
   ]);
 
   const today = localDate.format(new Date());

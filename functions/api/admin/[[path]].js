@@ -308,7 +308,7 @@ async function listLeads(db, query) {
   const where = filters.length ? ' WHERE ' + filters.join(' AND ') : '';
   const page = pageNumber(query);
   const pageSize = 60;
-  const [leads, summary] = await db.batch([
+  const [leads, summary, realized] = await db.batch([
     db.prepare(
       'SELECT id, version, name, service_name, service_price_cents, stage, qualification, ' +
       'next_action, follow_up_on, first_contact_at, ' + visibleAppointment + ' AS appointment_at FROM leads' +
@@ -316,9 +316,52 @@ async function listLeads(db, query) {
     ).bind(...parameters, pageSize, (page - 1) * pageSize),
     db.prepare('SELECT stage, count(*) AS total, sum(service_price_cents) AS cents FROM leads' +
       where + ' GROUP BY stage').bind(...parameters),
+    db.prepare(`
+      WITH matching_leads AS (
+        SELECT id, stage, service_price_cents,
+          EXISTS (SELECT 1 FROM lead_history WHERE lead_id = leads.id AND stage = 'completed') AS was_completed
+        FROM leads${where}
+      ),
+      completed_sessions AS (
+        SELECT appointment.lead_id, appointment.service_price_cents,
+          row_number() OVER (PARTITION BY appointment.lead_id ORDER BY appointment.appointment_at, appointment.id) AS position
+        FROM matching_leads
+        JOIN client_appointments AS appointment ON appointment.lead_id = matching_leads.id
+        WHERE appointment.status = 'completed'
+      ),
+      session_totals AS (
+        SELECT lead_id, count(*) AS sessions, sum(coalesce(service_price_cents, 0)) AS cents,
+          max(CASE WHEN position = 1 THEN service_price_cents END) AS first_cents
+        FROM completed_sessions GROUP BY lead_id
+      ),
+      lead_totals AS (
+        SELECT coalesce(sessions, 0) AS recorded, coalesce(cents, 0) AS recorded_cents,
+          coalesce(first_cents, 0) AS first_recorded_cents,
+          coalesce(first_cents, service_price_cents, 0) AS first_value,
+          coalesce(service_price_cents, 0) AS lead_value,
+          stage = 'follow_up' AND NOT was_completed AS first_from_follow_up,
+          stage IN ('follow_up', 'completed') OR was_completed AS first_is_realized
+        FROM matching_leads LEFT JOIN session_totals ON session_totals.lead_id = matching_leads.id
+      ),
+      realized_totals AS (
+        SELECT coalesce(sum(CASE
+            WHEN first_from_follow_up THEN lead_value
+            WHEN recorded > 0 THEN first_value
+            WHEN first_is_realized THEN lead_value
+            ELSE 0
+          END), 0) AS first_cents,
+          coalesce(sum(CASE WHEN first_from_follow_up THEN recorded_cents
+            ELSE recorded_cents - first_recorded_cents END), 0) AS repeat_cents,
+          coalesce(sum(CASE WHEN first_from_follow_up THEN recorded + 1
+            WHEN recorded > 0 THEN recorded ELSE first_is_realized END), 0) AS total_count
+        FROM lead_totals
+      )
+      SELECT first_cents, repeat_cents, first_cents + repeat_cents AS total_cents, total_count
+      FROM realized_totals
+    `).bind(...parameters),
   ]);
   const values = summary.results.filter(row => appointmentStages.includes(row.stage));
-  return json({ leads: leads.results, totals: summary.results, values, page_size: pageSize });
+  return json({ leads: leads.results, totals: summary.results, values, realized: realized.results[0], page_size: pageSize });
 }
 
 function changedRecord(row) {
