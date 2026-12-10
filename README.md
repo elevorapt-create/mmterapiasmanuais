@@ -29,7 +29,7 @@ No Pipeline e em Clientes pode combinar a origem com datas de primeiro contacto 
 
 Abra os painéis **Filtros** e **Totais** quando precisar deles. No Pipeline, pode selecionar várias etapas, qualificações, serviços e origens; em Clientes, pode selecionar várias origens. O resultado pode corresponder a qualquer opção de cada grupo e deve respeitar todos os grupos selecionados.
 
-Os totais mostram o valor das primeiras sessões realizadas, das sessões seguintes realizadas e a soma das duas categorias. A primeira sessão conta quando o lead está em **Em seguimento**. Os agendamentos do histórico contam pelo preço registado na sessão quando marcados como realizados. Os totais abrangem todos os leads que correspondem aos filtros do Pipeline.
+Os totais mostram o valor das primeiras sessões realizadas, das sessões seguintes realizadas e a soma das duas categorias. A primeira sessão conta quando o lead está em **Em seguimento**. Os agendamentos do histórico contam pelo preço registado na sessão quando marcados como realizados. A pesquisa, a origem, o serviço, a qualificação, a etapa e a data do primeiro contacto filtram os leads dos totais. O período de agendamento ou sessão filtra cada sessão realizada pela sua própria data. Sessões sem data ficam fora quando é indicado um período.
 
 ### Executar localmente
 

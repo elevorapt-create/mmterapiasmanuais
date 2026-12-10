@@ -225,7 +225,7 @@ function matchAny(column, values, filters, parameters) {
   parameters.push(JSON.stringify([...new Set(values)]));
 }
 
-function contactSearch(query, filters, parameters, useAppointmentHistory = false) {
+function contactSearch(query, filters, parameters) {
   const term = (query.get('q') ?? '').trim().slice(0, 120);
   if (term) {
     filters.push('(instr(lower(leads.name), lower(?)) OR instr(leads.phone, ?) OR instr(lower(leads.email), lower(?)))');
@@ -238,15 +238,6 @@ function contactSearch(query, filters, parameters, useAppointmentHistory = false
   matchAny('leads.source', selectedSources, filters, parameters);
   const firstContact = dateRange(query, 'contact', 'leads.first_contact_at', 'primeiro contacto', parameters);
   if (firstContact) filters.push(firstContact);
-
-  const appointment = dateRange(query, 'appointment',
-    useAppointmentHistory ? 'client_appointments.appointment_at' : 'leads.appointment_at',
-    'agendamento', parameters);
-  if (appointment) {
-    filters.push(useAppointmentHistory
-      ? "EXISTS (SELECT 1 FROM client_appointments WHERE lead_id = leads.id AND status IN ('scheduled', 'completed') AND " + appointment + ')'
-      : 'leads.stage IN ' + appointmentStagesSql + ' AND ' + appointment);
-  }
 }
 
 function pageNumber(query) {
@@ -256,7 +247,11 @@ function pageNumber(query) {
 async function listClients(db, query) {
   const filters = [isClient];
   const parameters = [];
-  contactSearch(query, filters, parameters, true);
+  contactSearch(query, filters, parameters);
+  const appointment = dateRange(query, 'appointment', 'client_appointments.appointment_at', 'agendamento', parameters);
+  if (appointment) {
+    filters.push("EXISTS (SELECT 1 FROM client_appointments WHERE lead_id = leads.id AND status IN ('scheduled', 'completed') AND " + appointment + ')');
+  }
   const where = ' WHERE ' + filters.join(' AND ');
   const pageSize = 40;
   const [clients, count] = await db.batch([
@@ -305,60 +300,58 @@ async function listLeads(db, query) {
   matchAny('stage', query.getAll('stage').filter(stage => stages.includes(stage)), filters, parameters);
   matchAny('qualification', query.getAll('qualification').filter(value => qualifications.includes(value)), filters, parameters);
   matchAny('service_id', query.getAll('service').filter(id => /^[1-9]\d{0,14}$/.test(id)).map(Number), filters, parameters);
+  const appointmentParameters = [];
+  const appointment = dateRange(query, 'appointment', 'appointment_at', 'agendamento', appointmentParameters);
   const where = filters.length ? ' WHERE ' + filters.join(' AND ') : '';
+  const boardWhere = appointment
+    ? where + (where ? ' AND ' : ' WHERE ') + 'stage IN ' + appointmentStagesSql + ' AND ' + appointment
+    : where;
+  const boardParameters = [...parameters, ...appointmentParameters];
   const page = pageNumber(query);
   const pageSize = 60;
   const [leads, summary, realized] = await db.batch([
     db.prepare(
       'SELECT id, version, name, service_name, service_price_cents, stage, qualification, ' +
       'next_action, follow_up_on, first_contact_at, ' + visibleAppointment + ' AS appointment_at FROM leads' +
-      where + " ORDER BY NULLIF(follow_up_on, '') ASC NULLS LAST, updated_at DESC, leads.id DESC LIMIT ? OFFSET ?",
-    ).bind(...parameters, pageSize, (page - 1) * pageSize),
+      boardWhere + " ORDER BY NULLIF(follow_up_on, '') ASC NULLS LAST, updated_at DESC, leads.id DESC LIMIT ? OFFSET ?",
+    ).bind(...boardParameters, pageSize, (page - 1) * pageSize),
     db.prepare('SELECT stage, count(*) AS total, sum(service_price_cents) AS cents FROM leads' +
-      where + ' GROUP BY stage').bind(...parameters),
+      boardWhere + ' GROUP BY stage').bind(...boardParameters),
     db.prepare(`
       WITH matching_leads AS (
-        SELECT id, stage, service_price_cents,
+        SELECT id, stage, service_price_cents, appointment_at,
           EXISTS (SELECT 1 FROM lead_history WHERE lead_id = leads.id AND stage = 'completed') AS was_completed
         FROM leads${where}
       ),
       completed_sessions AS (
-        SELECT appointment.lead_id, appointment.service_price_cents,
+        SELECT appointment.lead_id, appointment.appointment_at, appointment.service_price_cents,
           row_number() OVER (PARTITION BY appointment.lead_id ORDER BY appointment.appointment_at, appointment.id) AS position
         FROM matching_leads
         JOIN client_appointments AS appointment ON appointment.lead_id = matching_leads.id
         WHERE appointment.status = 'completed'
       ),
-      session_totals AS (
-        SELECT lead_id, count(*) AS sessions, sum(coalesce(service_price_cents, 0)) AS cents,
-          max(CASE WHEN position = 1 THEN service_price_cents END) AS first_cents
-        FROM completed_sessions GROUP BY lead_id
+      classified_sessions AS (
+        SELECT session.appointment_at, session.service_price_cents, lead.service_price_cents AS lead_value,
+          session.position = 1 AND NOT (lead.stage = 'follow_up' AND NOT lead.was_completed) AS is_first
+        FROM completed_sessions AS session JOIN matching_leads AS lead ON lead.id = session.lead_id
       ),
-      lead_totals AS (
-        SELECT coalesce(sessions, 0) AS recorded, coalesce(cents, 0) AS recorded_cents,
-          coalesce(first_cents, 0) AS first_recorded_cents,
-          coalesce(first_cents, service_price_cents, 0) AS first_value,
-          coalesce(service_price_cents, 0) AS lead_value,
-          stage = 'follow_up' AND NOT was_completed AS first_from_follow_up,
-          stage IN ('follow_up', 'completed') OR was_completed AS first_is_realized
-        FROM matching_leads LEFT JOIN session_totals ON session_totals.lead_id = matching_leads.id
-      ),
-      realized_totals AS (
-        SELECT coalesce(sum(CASE
-            WHEN first_from_follow_up THEN lead_value
-            WHEN recorded > 0 THEN first_value
-            WHEN first_is_realized THEN lead_value
-            ELSE 0
-          END), 0) AS first_cents,
-          coalesce(sum(CASE WHEN first_from_follow_up THEN recorded_cents
-            ELSE recorded_cents - first_recorded_cents END), 0) AS repeat_cents,
-          coalesce(sum(CASE WHEN first_from_follow_up THEN recorded + 1
-            WHEN recorded > 0 THEN recorded ELSE first_is_realized END), 0) AS total_count
-        FROM lead_totals
+      realized_sessions AS (
+        SELECT appointment_at, is_first,
+          coalesce(service_price_cents, CASE WHEN is_first THEN lead_value END, 0) AS cents
+        FROM classified_sessions
+        UNION ALL
+        SELECT CASE WHEN stage = 'follow_up' AND NOT was_completed THEN appointment_at ELSE '' END,
+          1, coalesce(service_price_cents, 0)
+        FROM matching_leads
+        WHERE (stage = 'follow_up' AND NOT was_completed)
+          OR ((stage = 'completed' OR was_completed)
+            AND NOT EXISTS (SELECT 1 FROM completed_sessions WHERE lead_id = matching_leads.id))
       )
-      SELECT first_cents, repeat_cents, first_cents + repeat_cents AS total_cents, total_count
-      FROM realized_totals
-    `).bind(...parameters),
+      SELECT coalesce(sum(CASE WHEN is_first THEN cents ELSE 0 END), 0) AS first_cents,
+        coalesce(sum(CASE WHEN NOT is_first THEN cents ELSE 0 END), 0) AS repeat_cents,
+        coalesce(sum(cents), 0) AS total_cents, count(*) AS total_count
+      FROM realized_sessions${appointment ? ' WHERE ' + appointment : ''}
+    `).bind(...boardParameters),
   ]);
   const values = summary.results.filter(row => appointmentStages.includes(row.stage));
   return json({ leads: leads.results, totals: summary.results, values, realized: realized.results[0], page_size: pageSize });
